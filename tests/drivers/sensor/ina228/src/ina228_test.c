@@ -16,6 +16,8 @@
 struct ina228_fixture {
 	const struct device *dev_basic;
 	const struct emul *target_basic;
+	const struct device *dev_hp;
+	const struct emul *target_hp;
 };
 
 /**
@@ -59,10 +61,14 @@ static void *ina228_setup(void)
 	static struct ina228_fixture fixture = {
 		.dev_basic = DEVICE_DT_GET(DT_NODELABEL(ina228_default_test)),
 		.target_basic = EMUL_DT_GET(DT_NODELABEL(ina228_default_test)),
+		.dev_hp = DEVICE_DT_GET(DT_NODELABEL(ina228_high_precision_test)),
+		.target_hp = EMUL_DT_GET(DT_NODELABEL(ina228_high_precision_test)),
 	};
 
 	zassert_not_null(fixture.dev_basic);
 	zassert_not_null(fixture.target_basic);
+	zassert_not_null(fixture.dev_hp);
+	zassert_not_null(fixture.target_hp);
 
 	return &fixture;
 }
@@ -301,4 +307,41 @@ ZTEST_F(ina228, test_invalid_channel)
 	zassert_ok(sensor_sample_fetch(fixture->dev_basic));
 
 	zassert_not_ok(sensor_channel_get(fixture->dev_basic, SENSOR_CHAN_ALTITUDE, &sensor_val));
+}
+
+/**
+ * @brief Test high precision mode, and that resetting the accumulators preserves its CONFIG bits
+ *
+ * Both checks share one emulated device and CONFIG is modified by the accumulator reset, so the
+ * reset check must come last.
+ */
+ZTEST_F(ina228, test_high_precision)
+{
+	uint16_t reg;
+	struct sensor_value sensor_val;
+	double reading;
+	/* ADCRANGE = 1 requires SHUNT_CAL to be multiplied by 4 (4034 * 4, rounded) */
+	const uint16_t expected_shunt_cal = 16138;
+
+	zassert_true(device_is_ready(fixture->dev_hp), "I2C device %s is not ready",
+		     fixture->dev_hp->name);
+
+	ina228_emul_get_reg_16(fixture->target_hp, INA237_REG_CONFIG, &reg);
+	zexpect_equal(reg, INA237_CFG_HIGH_PRECISION, "CONFIG: got 0x%04X", reg);
+
+	ina228_emul_get_reg_16(fixture->target_hp, INA237_REG_CALIB, &reg);
+	zexpect_within(reg & 0x7FFF, expected_shunt_cal, 16, "SHUNT_CAL: got 0x%04X", reg);
+
+	/* Datasheet value 311040 decimal, 78.125 nV/LSB for ADCRANGE = 1 */
+	ina228_emul_set_reg_24(fixture->target_hp, INA237_REG_SHUNT_VOLT, 0x4BF00 << 4);
+	zassert_ok(sensor_sample_fetch_chan(fixture->dev_hp, SENSOR_CHAN_VSHUNT));
+	zassert_ok(sensor_channel_get(fixture->dev_hp, SENSOR_CHAN_VSHUNT, &sensor_val));
+	reading = sensor_value_to_double(&sensor_val);
+	zexpect_within(0.0243, reading, 1.0e-4, "Got %.6f V", reading);
+
+	/* Fetching energy resets the accumulators (RSTACC, bit 14) but must keep ADCRANGE */
+	zassert_ok(sensor_sample_fetch_chan(fixture->dev_hp,
+					    (enum sensor_channel)SENSOR_CHAN_INA2XX_ENERGY));
+	ina228_emul_get_reg_16(fixture->target_hp, INA237_REG_CONFIG, &reg);
+	zexpect_equal(reg, BIT(14) | INA237_CFG_HIGH_PRECISION, "CONFIG: got 0x%04X", reg);
 }
