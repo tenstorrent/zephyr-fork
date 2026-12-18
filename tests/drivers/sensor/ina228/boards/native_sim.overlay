@@ -14,4 +14,14 @@
 		current-lsb-microamps = <19>;
 		status = "okay";
 	};
+
+	/* Same shunt and LSB as above, but with the high precision (ADCRANGE = 1) range */
+	ina228_high_precision_test: ina228@41 {
+		compatible = "ti,ina228";
+		reg = <0x41>;
+		rshunt-micro-ohms = <16200>;
+		current-lsb-microamps = <19>;
+		high-precision;
+		status = "okay";
+	};
 };

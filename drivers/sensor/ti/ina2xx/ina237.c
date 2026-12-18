@@ -143,6 +143,14 @@ static int ina228_channel_get(const struct device *dev, enum sensor_channel chan
 
 /**
  * @brief Reset the INA228 accumulators.
+ *
+ * The CONFIG register is written as a whole, so the configured bits (e.g. ADCRANGE) must be
+ * preserved alongside RSTACC, otherwise they would silently revert to their reset values.
+ *
+ * The preserved bits come from the devicetree value in the config struct, not from a readback of
+ * the register, to avoid an extra I2C transaction (and a longer window where accumulated energy
+ * is lost between reading and clearing). This assumes CONFIG is not reconfigured at runtime via
+ * SENSOR_ATTR_CONFIGURATION.
  */
 static int ina228_reset_accumulators(const struct device *dev)
 {
@@ -150,7 +158,8 @@ static int ina228_reset_accumulators(const struct device *dev)
 
 	if ((IS_ENABLED(CONFIG_INA2XX_HAS_CHANNEL_ENERGY)) ||
 	    (IS_ENABLED(CONFIG_INA2XX_HAS_CHANNEL_CHARGE))) {
-		return ina2xx_reg_write(&config->bus, config->config_reg->addr, BIT(14));
+		return ina2xx_reg_write(&config->bus, config->config_reg->addr,
+					config->config | BIT(14));
 	}
 
 	return 0;
@@ -393,6 +402,7 @@ static DEVICE_API(sensor, ina228_driver_api) = {
 		.common = {                                                            \
 			.bus = I2C_DT_SPEC_INST_GET(inst),                                 \
 			.current_lsb = DT_INST_PROP(inst, current_lsb_microamps),          \
+			.config = INA237_DT_CONFIG(inst),                                  \
 			.adc_config = INA237_DT_ADC_CONFIG(inst),                          \
 			.cal = (INA237_DT_CAL(inst) * 16),                                 \
 			.id_reg = &ina237_mfr_id,                                          \
